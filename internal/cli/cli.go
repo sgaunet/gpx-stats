@@ -46,7 +46,7 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 		"stationary speed threshold in km/h (a segment at or below it counts as stopped)")
 	pauseDur := fs.Duration("pause-duration", config.DefaultMinPauseDuration, "minimum pause duration")
 	elevNoise := fs.Float64("elevation-noise", config.DefaultElevationNoiseMeters,
-		"elevation jitter threshold in meters (filters GPS noise out of ascent and descent)")
+		"elevation dead-band in meters (rises and drops smaller than this are ignored in ascent and descent)")
 	maxPoints := fs.Int("max-points", config.DefaultMaxTrackPoints, "maximum track points accepted")
 	noColor := fs.Bool("no-color", false,
 		"never style the text output (styling is off anyway unless stdout is a terminal; NO_COLOR is honoured)")

@@ -104,8 +104,8 @@ func TestAnalyzeValid(t *testing.T) {
 
 // TestAnalyzeShowsEffort pins the canonical headings and legend strings from
 // contracts/ui-labels.md on the results page. sample.gpx climbs 25 m over
-// 0.16 km, so the climb figure reads 0.41 and, with no descent, both
-// conventions agree.
+// 0.16 km; the default 18 m dead-band counts 18 of them, so the climb figure
+// reads 0.34 and, with no descent, both conventions agree.
 func TestAnalyzeShowsEffort(t *testing.T) {
 	rec := serve(t, testServer(t, nil), uploadRequest(t, fixtureBytes(t, "sample.gpx"), nil))
 	if rec.Code != http.StatusOK {
@@ -117,7 +117,7 @@ func TestAnalyzeShowsEffort(t *testing.T) {
 		"Descending elevation",
 		"Effort km (climb)",
 		"Effort km (climb + descent)",
-		"0.41",
+		"0.34",
 		"100 m ascent = 1 km",
 		"100 m ascent = 1 km, 300 m descent = 1 km",
 		// sample.gpx is timestamped, so all four rates are available.
@@ -238,7 +238,7 @@ func TestAnalyzeInvalidPauseField(t *testing.T) {
 
 // TestAnalyzeElevationNoiseOverride checks the threshold is overridable per
 // upload: a threshold larger than any rise filters all gain away, so the
-// elevation-derived figures read 0 instead of the default 25 m.
+// elevation-derived figures read 0 instead of the default 18 m.
 func TestAnalyzeElevationNoiseOverride(t *testing.T) {
 	req := uploadRequest(t, fixtureBytes(t, "sample.gpx"), map[string]string{"elevation_noise": "1000"})
 	rec := serve(t, testServer(t, nil), req)
@@ -311,8 +311,8 @@ func figure(t *testing.T, body, label string) string {
 func TestAnalyzeFigures(t *testing.T) {
 	body := serve(t, testServer(t, nil), uploadRequest(t, fixtureBytes(t, "sample.gpx"), nil)).Body.String()
 	for label, want := range map[string]string{
-		"Ascending elevation": "25 m",
-		"Effort km (climb)":   "0.41",
+		"Ascending elevation": "18 m",
+		"Effort km (climb)":   "0.34",
 	} {
 		if got := figure(t, body, label); got != want {
 			t.Errorf("%s = %q, want %q", label, got, want)

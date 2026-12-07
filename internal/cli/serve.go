@@ -27,7 +27,7 @@ func runServe(args []string, _ io.Writer, stderr io.Writer) int {
 		"default stationary speed threshold in km/h (overridable per request)")
 	pauseDur := fs.Duration("pause-duration", config.DefaultMinPauseDuration, "default minimum pause duration")
 	elevNoise := fs.Float64("elevation-noise", config.DefaultElevationNoiseMeters,
-		"default elevation jitter threshold in meters (overridable per request)")
+		"default elevation dead-band in meters (overridable per request)")
 
 	if code, done := parseFlags(fs, args, stderr); done {
 		return code

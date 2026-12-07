@@ -15,9 +15,12 @@ const (
 	// DefaultStationarySpeedKmh is deliberately small: it tolerates the GPS
 	// jitter a stopped device still records, without counting slow movement as
 	// a stop. Set it to 0 to require a true standstill.
-	DefaultStationarySpeedKmh   = 0.1
-	DefaultMinPauseDuration     = 120 * time.Second
-	DefaultElevationNoiseMeters = 1.0
+	DefaultStationarySpeedKmh = 0.1
+	DefaultMinPauseDuration   = 120 * time.Second
+	// DefaultElevationNoiseMeters is calibrated, not guessed: at 18 m the
+	// ascent and descent of HRP stages J1–J3 (testdata/hrp_j0*.gpx) land within
+	// ±5 % of what iPhiGéNie reports for the same routes.
+	DefaultElevationNoiseMeters = 18.0
 	DefaultMaxUploadBytes       = int64(25 << 20) // 25 MiB
 	DefaultMaxTrackPoints       = 500_000
 	DefaultServerAddr           = ":8080"
@@ -33,8 +36,9 @@ type Config struct {
 	// MinPauseDuration is the minimum length of a stationary run to count as a
 	// pause.
 	MinPauseDuration time.Duration
-	// ElevationNoiseMeters is the hysteresis threshold used to filter GPS
-	// elevation jitter when summing ascending gain.
+	// ElevationNoiseMeters is the half-width of the symmetric dead-band that
+	// filters elevation noise out of both ascent and descent: rises and drops
+	// smaller than this are ignored.
 	ElevationNoiseMeters float64
 	// MaxUploadBytes bounds the size of a GPX input (defense against memory
 	// exhaustion).
