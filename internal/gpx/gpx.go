@@ -81,18 +81,37 @@ type xmlTrkpt struct {
 // exhaustion); maxPoints bounds the number of track points accepted. Exceeding
 // either limit, or malformed / non-GPX input, returns an actionable error.
 func Parse(r io.Reader, maxBytes int64, maxPoints int) (Track, error) {
+	data, err := readLimited(r, maxBytes)
+	if err != nil {
+		return Track{}, err
+	}
+	return parseData(data, maxPoints)
+}
+
+// readLimited reads all of r, failing once more than maxBytes are available.
+func readLimited(r io.Reader, maxBytes int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
-		return Track{}, fmt.Errorf("reading gpx input: %w", err)
+		return nil, fmt.Errorf("reading gpx input: %w", err)
 	}
 	if int64(len(data)) > maxBytes {
-		return Track{}, fmt.Errorf("gpx input exceeds the maximum size of %d bytes", maxBytes)
+		return nil, fmt.Errorf("gpx input exceeds the maximum size of %d bytes", maxBytes)
 	}
+	return data, nil
+}
 
+// newDecoder returns the hardened decoder every pass over a document uses.
+func newDecoder(data []byte) *xml.Decoder {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	dec.Strict = true
 	// Intentionally leave dec.Entity and dec.CharsetReader unset: this keeps
 	// encoding/xml's safe default of not resolving custom or external entities.
+	return dec
+}
+
+// parseData decodes a GPX document already held in memory.
+func parseData(data []byte, maxPoints int) (Track, error) {
+	dec := newDecoder(data)
 
 	var track Track
 	sawGPX := false
