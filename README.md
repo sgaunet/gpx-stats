@@ -122,6 +122,7 @@ it. `elevation` fills the gaps from a digital elevation model served by
 ```sh
 gpx-stats elevation route.gpx > route-ele.gpx    # enriched GPX on stdout
 gpx-stats elevation -o route-ele.gpx route.gpx   # or into a file
+gpx-stats elevation -w route.gpx                 # or update route.gpx itself
 gpx-stats route-ele.gpx                          # D+, D− and effort are back
 
 # Take every elevation from the DEM, not only the missing ones
@@ -139,8 +140,16 @@ gpx-stats elevation --dem-url http://localhost:5000/v1/eudem25m route.gpx
 - **The file is otherwise untouched**: each new `<ele>` is spliced into its
   `<trkpt>` as the first child, under the point's own namespace prefix. Every
   other byte (waypoints, names, extensions, comments, formatting) is copied
-  unchanged, so a diff shows only the added elements. The input file is never
-  modified. `-o` overwrites an existing output file, but never the input itself.
+  unchanged, so a diff shows only the added elements.
+- **The input changes only with `-w`**: without it, the input file is never
+  modified, and `-o` refuses to name it. `-o` does overwrite an existing output
+  file. `-w` writes the result back over the input *atomically*: a temporary
+  file in the same directory, given the original's permissions, is renamed over
+  it. The file is therefore either entirely old or entirely new, even if the run
+  fails or is interrupted. A symlink is followed and its target updated. When
+  there is nothing to fill, the file is not rewritten at all. `-w` keeps **no
+  backup**: with `--replace`, the device's recorded elevations are gone for
+  good, so copy the file first if you may want them back.
 - **Altitudes as the DEM gives them**: no rounding, smoothing or thinning. Noise
   filtering belongs to the D+ computation (`--elevation-noise`), so the file
   keeps the true altitudes of summits and cols for any tool that reads it.
@@ -390,6 +399,7 @@ page still renders.
 | `--addr` | `:8080` | serve | listen address |
 | `--max-upload` | 26214400 (25 MB) | serve | maximum upload size (bytes) |
 | `-o` | stdout | elevation | write the enriched GPX to this file (never the input) |
+| `-w` | off | elevation | write the enriched GPX back over the input (atomic, no backup) |
 | `--dem-url` | `https://api.opentopodata.org/v1/eudem25m,srtm30m` | elevation | Open Topo Data dataset endpoint, public or self-hosted; a comma chains fallback datasets |
 | `--replace` | off | elevation | take every elevation from the DEM, not only the missing ones |
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/sgaunet/gpx-stats/internal/config"
@@ -23,7 +24,7 @@ const (
 
 // runElevation implements `gpx-stats elevation [flags] <in.gpx>`: it fills
 // track-point elevations from a digital elevation model and writes the enriched
-// GPX to stdout or to -o.
+// GPX to stdout, to -o, or back over the input with -w.
 //
 // This is the only subcommand that makes network calls. It sends the track's
 // coordinates, and nothing else from the file, to the DEM server.
@@ -33,12 +34,17 @@ func runElevation(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: gpx-stats elevation [flags] <in.gpx>")
 		fmt.Fprintln(stderr, "\nFills missing track-point elevations from a digital elevation model (Open Topo Data)")
-		fmt.Fprintln(stderr, "and writes the enriched GPX to stdout. The track's coordinates are sent to the DEM server.")
+		fmt.Fprintln(stderr, "and writes the enriched GPX to stdout (or -o, or back over the input with -w).")
+		fmt.Fprintln(stderr, "The track's coordinates are sent to the DEM server.")
 		fmt.Fprintln(stderr, "\nflags:")
 		fs.PrintDefaults()
 	}
 
-	outPath := fs.String("o", "", "write the enriched GPX to this file instead of stdout (overwritten if it exists; never the input)")
+	outPath := fs.String("o", "",
+		"write the enriched GPX to this file instead of stdout (overwritten if it exists; never the input — use -w for that)")
+	inPlace := fs.Bool("w", false,
+		"write the enriched GPX back over the input file instead of stdout (atomic; no backup, so with "+
+			"--replace the recorded elevations are gone for good)")
 	demURL := fs.String("dem-url", config.DefaultDEMURL,
 		"Open Topo Data dataset endpoint: the public API or a self-hosted instance")
 	replace := fs.Bool("replace", false,
@@ -54,6 +60,10 @@ func runElevation(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	inPath := rest[0]
+	if *inPlace && *outPath != "" {
+		fmt.Fprintln(stderr, "error: -w and -o are mutually exclusive: -w writes the result back to the input file")
+		return exitUsage
+	}
 
 	cfg := config.Default()
 	cfg.MaxTrackPoints = *maxPoints
@@ -68,12 +78,23 @@ func runElevation(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	// Checked before anything is read or sent: the input is never modified in
-	// place, whatever path, symlink or hard link names it.
+	// Checked before anything is read or sent: without -w the input is never
+	// modified, whatever path, symlink or hard link names it.
 	if *outPath != "" && sameFile(inPath, *outPath) {
-		fmt.Fprintf(stderr, "error: refusing to write over the input file %s: the input is never modified in place; "+
-			"choose another -o path\n", inPath)
+		fmt.Fprintf(stderr, "error: refusing to write over the input file %s with -o; choose another -o path, "+
+			"or use -w to update the input in place\n", inPath)
 		return exitUsage
+	}
+	dst := output{path: *outPath}
+	if *inPlace {
+		// The link's target is what gets replaced: renaming over the link
+		// itself would turn it into a regular file.
+		target, err := filepath.EvalSymlinks(inPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: cannot open %s: %v\n", inPath, err)
+			return exitRuntime
+		}
+		dst = output{path: target, inPlace: true}
 	}
 
 	doc, code := openDocument(inPath, cfg, stderr)
@@ -90,16 +111,22 @@ func runElevation(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(targets) == 0 {
-		if err := writeOutput(doc, nil, *outPath, stdout); err != nil {
-			fmt.Fprintf(stderr, "error: %v\n", err)
-			return exitRuntime
+		// With -w there is nothing to write: rewriting identical bytes would
+		// only bump the file's modification time.
+		unchanged := "The file is left unchanged."
+		if !dst.inPlace {
+			unchanged = "The output is the input, unchanged."
+			if err := dst.write(doc, nil, stdout); err != nil {
+				fmt.Fprintf(stderr, "error: %v\n", err)
+				return exitRuntime
+			}
 		}
 		if len(points) == 0 {
 			fmt.Fprintln(stderr, "note: the file has no track points (<trkpt>) to fill; waypoints and route "+
-				"points are not filled. The output is the input, unchanged.")
+				"points are not filled. "+unchanged)
 		} else {
-			fmt.Fprintln(stderr, "note: every track point already has an elevation; the output is the input, "+
-				"unchanged. Use --replace to take every elevation from the DEM.")
+			fmt.Fprintln(stderr, "note: every track point already has an elevation. "+unchanged+
+				" Use --replace to take every elevation from the DEM.")
 		}
 		return exitOK
 	}
@@ -141,11 +168,14 @@ func runElevation(args []string, stdout, stderr io.Writer) int {
 			values[i] = elevations[j].Meters
 		}
 	}
-	if err := writeOutput(doc, values, *outPath, stdout); err != nil {
+	if err := dst.write(doc, values, stdout); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return exitRuntime
 	}
 	reportFill(stderr, points, targets, values, host, *replace)
+	if dst.inPlace {
+		fmt.Fprintf(stderr, "updated %s in place\n", inPath)
+	}
 	return exitOK
 }
 
@@ -166,22 +196,77 @@ func openDocument(path string, cfg config.Config, stderr io.Writer) (*gpx.Docume
 	return doc, exitOK
 }
 
-// writeOutput writes the document with values applied to path, or to stdout
-// when path is empty. It runs only once every lookup has succeeded, so a failed
-// run never leaves a partial file behind.
-func writeOutput(doc *gpx.Document, values map[int]float64, path string, stdout io.Writer) error {
+// output is where the enriched document goes: stdout when path is empty, the
+// -o file, or, with inPlace, back over the input (path is then the input with
+// its symlinks resolved).
+type output struct {
+	path    string
+	inPlace bool
+}
+
+// write writes the document with values applied. It runs only once every
+// lookup has succeeded, so a failed run never leaves a partial file behind.
+func (o output) write(doc *gpx.Document, values map[int]float64, stdout io.Writer) error {
 	data, err := doc.WithElevations(values)
 	if err != nil {
 		return fmt.Errorf("writing elevations: %w", err)
 	}
-	if path == "" {
+	switch {
+	case o.inPlace:
+		return writeFileAtomic(o.path, data)
+	case o.path == "":
 		if _, err := stdout.Write(data); err != nil {
 			return fmt.Errorf("writing output: %w", err)
 		}
 		return nil
+	default:
+		if err := os.WriteFile(o.path, data, 0o644); err != nil {
+			return fmt.Errorf("cannot write %s: %w", o.path, err)
+		}
+		return nil
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
+}
+
+// writeFileAtomic replaces the existing file at path with data. The data goes
+// to a temporary file in the same directory, which is synced, given the
+// original's permission bits and renamed over it. The file is therefore always
+// either entirely old or entirely new; on any failure the temporary file is
+// removed and the original is left as it was.
+//
+// A rename gives the path a new inode, so another hard link to the original
+// keeps the old content. No backup is kept.
+func writeFileAtomic(path string, data []byte) (err error) {
+	fail := func(e error) error { return fmt.Errorf("cannot update %s: %w (the file is unchanged)", path, e) }
+
+	info, err := os.Stat(path)
+	if err != nil {
+		return fail(err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fail(err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fail(err)
+	}
+	if err = tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fail(err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fail(err)
+	}
+	if err = os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+		return fail(err)
+	}
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return fail(err)
 	}
 	return nil
 }
