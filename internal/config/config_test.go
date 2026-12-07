@@ -58,3 +58,59 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultDEMIsValid(t *testing.T) {
+	d := config.DefaultDEM()
+	if err := d.Validate(); err != nil {
+		t.Fatalf("DefaultDEM() should be valid, got: %v", err)
+	}
+	if d.URL != "https://api.opentopodata.org/v1/eudem25m,srtm30m" {
+		t.Errorf("default DEM URL = %q, want public EU-DEM with the SRTM fallback", d.URL)
+	}
+	// The public API's published limits: 100 locations per request, 1 call/s.
+	if d.BatchSize != 100 {
+		t.Errorf("default batch size = %d, want 100", d.BatchSize)
+	}
+	if d.Interval != time.Second {
+		t.Errorf("default interval = %s, want 1s", d.Interval)
+	}
+	if d.Timeout <= 0 || d.MaxAttempts < 2 {
+		t.Errorf("default DEM must time out and retry, got timeout %s, attempts %d", d.Timeout, d.MaxAttempts)
+	}
+}
+
+func TestDEMValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(d *config.DEM)
+		wantErr bool
+	}{
+		{"default", func(*config.DEM) {}, false},
+		{"self-hosted http", func(d *config.DEM) { d.URL = "http://localhost:5000/v1/eudem25m" }, false},
+		{"zero interval allowed", func(d *config.DEM) { d.Interval = 0 }, false},
+		{"zero backoff allowed", func(d *config.DEM) { d.Backoff = 0 }, false},
+		{"empty url", func(d *config.DEM) { d.URL = "" }, true},
+		{"ftp scheme", func(d *config.DEM) { d.URL = "ftp://example.com/v1/eudem25m" }, true},
+		{"no host", func(d *config.DEM) { d.URL = "https:///v1/eudem25m" }, true},
+		{"relative url", func(d *config.DEM) { d.URL = "/v1/eudem25m" }, true},
+		{"unparsable url", func(d *config.DEM) { d.URL = "http://[::1" }, true},
+		{"zero batch", func(d *config.DEM) { d.BatchSize = 0 }, true},
+		{"negative interval", func(d *config.DEM) { d.Interval = -time.Second }, true},
+		{"zero timeout", func(d *config.DEM) { d.Timeout = 0 }, true},
+		{"negative backoff", func(d *config.DEM) { d.Backoff = -time.Second }, true},
+		{"zero attempts", func(d *config.DEM) { d.MaxAttempts = 0 }, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := config.DefaultDEM()
+			tt.mutate(&d)
+			err := d.Validate()
+			if tt.wantErr && err == nil {
+				t.Fatalf("expected error, got nil")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}

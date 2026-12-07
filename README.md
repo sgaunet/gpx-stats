@@ -2,7 +2,9 @@
 
 A single, self-contained Go binary that computes statistics about a GPX file —
 from the command line or through a small embedded web UI. **No database, no
-server-side network calls, nothing stored.**
+server-side network calls, nothing stored.** The one command that goes online is
+`gpx-stats elevation`, which you run explicitly to fill missing elevations from a
+terrain model. See [Filling missing elevation](#filling-missing-elevation).
 
 > The web UI now shows your track on a map. Map *backgrounds* are loaded by your
 > browser directly from the tile provider, which can see the area you are
@@ -37,6 +39,10 @@ server-side network calls, nothing stored.**
 - **Effort kilometers**: the flat distance that would cost the same effort as
   the hilly route, reported under both common conventions. See
   [Effort kilometers](#effort-kilometers).
+- **Elevation filling**: `gpx-stats elevation` adds the missing `<ele>` to a
+  route planner's export from a digital elevation model (by default EU-DEM 25 m,
+  with SRTM 30 m filling its gaps). The file is otherwise left byte for byte as it was. See
+  [Filling missing elevation](#filling-missing-elevation).
 - **Safe by construction**: GPX is parsed with the standard library
   `encoding/xml`, which ignores DTDs and external entities, so XXE and
   entity-expansion ("billion laughs") attacks are neutralised. Input is bounded
@@ -105,6 +111,57 @@ gpx-stats --no-color path/to/activity.gpx
 NO_COLOR=1 gpx-stats path/to/activity.gpx
 TERM=dumb gpx-stats path/to/activity.gpx
 ```
+
+## Filling missing elevation
+
+Route planners often export a GPX with no `<ele>` at all. gpx-stats then reports
+elevation as unavailable, and D+, D−, effort kilometers and the profile go with
+it. `elevation` fills the gaps from a digital elevation model served by
+[Open Topo Data](https://www.opentopodata.org):
+
+```sh
+gpx-stats elevation route.gpx > route-ele.gpx    # enriched GPX on stdout
+gpx-stats elevation -o route-ele.gpx route.gpx   # or into a file
+gpx-stats route-ele.gpx                          # D+, D− and effort are back
+
+# Take every elevation from the DEM, not only the missing ones
+gpx-stats elevation --replace -o route-ele.gpx route.gpx
+
+# Another dataset, or your own Open Topo Data instance
+gpx-stats elevation --dem-url https://api.opentopodata.org/v1/srtm30m route.gpx
+gpx-stats elevation --dem-url http://localhost:5000/v1/eudem25m route.gpx
+```
+
+- **Only what is missing**: by default, only track points without `<ele>` are
+  filled. A point that already has one keeps it. If the file mixes both, the
+  command warns you: a device altitude and a DEM altitude can disagree, which
+  leaves a step where they meet. `--replace` takes every elevation from the DEM.
+- **The file is otherwise untouched**: each new `<ele>` is spliced into its
+  `<trkpt>` as the first child, under the point's own namespace prefix. Every
+  other byte (waypoints, names, extensions, comments, formatting) is copied
+  unchanged, so a diff shows only the added elements. The input file is never
+  modified. `-o` overwrites an existing output file, but never the input itself.
+- **Altitudes as the DEM gives them**: no rounding, smoothing or thinning. Noise
+  filtering belongs to the D+ computation (`--elevation-noise`), so the file
+  keeps the true altitudes of summits and cols for any tool that reads it.
+- **Coverage**: the default endpoint, `/v1/eudem25m,srtm30m`, answers from
+  EU-DEM 25 m and falls back to SRTM 30 m only where EU-DEM has no value, in the
+  same request. EU-DEM covers Europe only and masks the sea, so a route that
+  starts on a beach would otherwise keep points with no elevation. SRTM fills
+  those, and everything between 60°N and 56°S. Points where neither dataset has
+  a value keep no `<ele>`, and the command reports how many there are.
+  gpx-stats needs an elevation on *every* point, so it still reports elevation
+  as unavailable for such a track. To use EU-DEM alone, pass
+  `--dem-url https://api.opentopodata.org/v1/eudem25m`.
+- **Pace and limits**: points are sent 100 per request, at one request per
+  second, with a timeout and retries on every request. The public API allows
+  1000 requests per day, about 100,000 points. A 400-point stage takes about
+  4 s, and a ~40,000-point multi-day route about 7 minutes. If anything fails,
+  nothing is written.
+- **Privacy**: this command sends the track's coordinates to the DEM server
+  (see [Privacy](#privacy)).
+
+Waypoint and route-point (`<rtept>`) elevations are not filled.
 
 ## Effort kilometers
 
@@ -304,6 +361,13 @@ page still renders.
 - Your GPX file is processed **in memory** and never written to disk.
 - The **server makes no outbound network connections at all**. It does not
   proxy, relay or cache map tiles.
+- The `elevation` command is the one exception, and it runs only when you call
+  it. It sends your track's **coordinates** (latitude and longitude, nothing
+  else: no times, names or other content) to the DEM server, which is
+  `api.opentopodata.org` unless you pass `--dem-url`. The provider therefore
+  sees where your track goes. Point `--dem-url` at a self-hosted instance to
+  keep the coordinates on your own machines. Computing statistics, in the CLI or
+  in the web UI, never touches the network.
 - Map background tiles are requested by **your browser**, directly from the tile
   provider. The provider therefore sees the geographic area you are looking at
   (as it would for any map on the web). It never receives your GPX file, your
@@ -319,12 +383,15 @@ page still renders.
 | `--charts` | off | stats | ASCII charts |
 | `--no-color` | off | stats | never style the text output (see [Terminal styling](#terminal-styling)) |
 | `--version` | off | stats | print version, commit, build date and Go toolchain, then exit (see [Version](#version)) |
-| `--pause-speed` | 0.1 | both | stationary speed threshold (km/h); a segment at or below it counts as stopped |
-| `--pause-duration` | 2m0s | both | minimum pause duration |
-| `--elevation-noise` | 18.0 | both | elevation dead-band (m): rises and drops smaller than this are ignored in ascent and descent |
-| `--max-points` | 500000 | both | maximum track points accepted |
+| `--pause-speed` | 0.1 | stats, serve | stationary speed threshold (km/h); a segment at or below it counts as stopped |
+| `--pause-duration` | 2m0s | stats, serve | minimum pause duration |
+| `--elevation-noise` | 18.0 | stats, serve | elevation dead-band (m): rises and drops smaller than this are ignored in ascent and descent |
+| `--max-points` | 500000 | all | maximum track points accepted |
 | `--addr` | `:8080` | serve | listen address |
 | `--max-upload` | 26214400 (25 MB) | serve | maximum upload size (bytes) |
+| `-o` | stdout | elevation | write the enriched GPX to this file (never the input) |
+| `--dem-url` | `https://api.opentopodata.org/v1/eudem25m,srtm30m` | elevation | Open Topo Data dataset endpoint, public or self-hosted; a comma chains fallback datasets |
+| `--replace` | off | elevation | take every elevation from the DEM, not only the missing ones |
 
 In the web UI the two limits interact: a GPX file averages ~100 bytes per track
 point, so `--max-upload` binds well before `--max-points`. At the defaults the
@@ -343,11 +410,14 @@ task demo             # re-record doc/demo.gif from doc/demo.tape (needs vhs, tt
 
 ## Project layout
 
-- `cmd/gpx-stats` — thin entrypoint (CLI + `serve` dispatch)
-- `internal/gpx` — hardened GPX parser (stdlib `encoding/xml`)
+- `cmd/gpx-stats` — thin entrypoint (CLI, `serve` and `elevation` dispatch)
+- `internal/gpx` — hardened GPX parser (stdlib `encoding/xml`), plus the
+  byte-offset splicer that writes `<ele>` without re-encoding the file
 - `internal/stats` — pure statistics engine (distance, elevation, effort,
   pauses, splits)
 - `internal/config` — typed configuration
+- `internal/dem` — Open Topo Data client used by `elevation`; the only package
+  that opens outbound connections, and never imported by `internal/web`
 - `internal/cli` — text/JSON output and ASCII charts (`asciigraph`)
 - `internal/web` — HTTP server, embedded templates/assets, SVG charts (`go-analyze/charts`)
 - `testdata/` — sample and adversarial GPX fixtures

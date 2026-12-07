@@ -23,8 +23,13 @@ const (
 // subcommand, writing normal output to stdout and errors to stderr. It returns
 // a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "serve" {
-		return runServe(args[1:], stdout, stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "serve":
+			return runServe(args[1:], stdout, stderr)
+		case "elevation":
+			return runElevation(args[1:], stdout, stderr)
+		}
 	}
 	return runStats(args, stdout, stderr)
 }
@@ -36,6 +41,7 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: gpx-stats [flags] <path-to-gpx>")
 		fmt.Fprintln(stderr, "       gpx-stats serve [flags]")
+		fmt.Fprintln(stderr, "       gpx-stats elevation [flags] <in.gpx>")
 		fmt.Fprintln(stderr, "\nflags:")
 		fs.PrintDefaults()
 	}

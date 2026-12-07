@@ -7,6 +7,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"time"
 )
 
@@ -77,6 +78,81 @@ func (c Config) Validate() error {
 	}
 	if c.MaxTrackPoints <= 0 {
 		return fmt.Errorf("max track points must be > 0, got %d", c.MaxTrackPoints)
+	}
+	return nil
+}
+
+// Default values for the digital elevation model (DEM) client used by the
+// `elevation` subcommand. They follow the published limits of the public Open
+// Topo Data API: at most 100 locations per request and one request per second.
+//
+// DefaultDEMURL chains two datasets: Open Topo Data answers from EU-DEM 25 m and
+// falls back to SRTM 30 m only where EU-DEM has no value, within the same
+// request. EU-DEM masks the sea, so without the fallback a route starting on a
+// beach (HRP stage 1 at Hendaye) keeps points with no elevation, and gpx-stats
+// still reports the whole track's elevation as unavailable.
+const (
+	DefaultDEMURL         = "https://api.opentopodata.org/v1/eudem25m,srtm30m"
+	DefaultDEMBatchSize   = 100
+	DefaultDEMInterval    = time.Second
+	DefaultDEMTimeout     = 30 * time.Second
+	DefaultDEMMaxAttempts = 4
+	DefaultDEMBackoff     = 2 * time.Second
+)
+
+// DEM configures the elevation lookup client. It is deliberately separate from
+// Config: only the `elevation` subcommand talks to the network, and `serve`
+// must neither carry nor validate a setting it never uses.
+type DEM struct {
+	// URL is the Open Topo Data dataset endpoint, e.g. the public eudem25m
+	// dataset or a self-hosted instance.
+	URL string
+	// BatchSize is the maximum number of locations sent in one request.
+	BatchSize int
+	// Interval is the minimum time between the starts of two requests,
+	// retries included.
+	Interval time.Duration
+	// Timeout bounds every single request.
+	Timeout time.Duration
+	// Backoff is the base delay before a retry; it doubles on each attempt.
+	Backoff time.Duration
+	// MaxAttempts is the number of tries per request, the first one included.
+	MaxAttempts int
+}
+
+// DefaultDEM returns a DEM populated with the documented default values.
+func DefaultDEM() DEM {
+	return DEM{
+		URL:         DefaultDEMURL,
+		BatchSize:   DefaultDEMBatchSize,
+		Interval:    DefaultDEMInterval,
+		Timeout:     DefaultDEMTimeout,
+		Backoff:     DefaultDEMBackoff,
+		MaxAttempts: DefaultDEMMaxAttempts,
+	}
+}
+
+// Validate reports the first invalid field, if any, with an actionable message.
+func (d DEM) Validate() error {
+	u, err := url.Parse(d.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("DEM URL must be an absolute http or https URL such as %s, got %q",
+			DefaultDEMURL, d.URL)
+	}
+	if d.BatchSize <= 0 {
+		return fmt.Errorf("DEM batch size must be > 0, got %d", d.BatchSize)
+	}
+	if d.Interval < 0 {
+		return fmt.Errorf("DEM request interval must be >= 0, got %s", d.Interval)
+	}
+	if d.Timeout <= 0 {
+		return fmt.Errorf("DEM request timeout must be > 0, got %s", d.Timeout)
+	}
+	if d.Backoff < 0 {
+		return fmt.Errorf("DEM retry backoff must be >= 0, got %s", d.Backoff)
+	}
+	if d.MaxAttempts < 1 {
+		return fmt.Errorf("DEM max attempts must be >= 1, got %d", d.MaxAttempts)
 	}
 	return nil
 }
