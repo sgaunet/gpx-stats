@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sgaunet/gpx-stats/internal/gpx"
 )
@@ -171,7 +173,8 @@ func TestElevationRefusesToOverwriteInput(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2", code)
 			}
-			if !strings.Contains(errOut, "never modified in place") || out != "" {
+			if !strings.Contains(errOut, "refusing to write over the input") ||
+				!strings.Contains(errOut, "use -w") || out != "" {
 				t.Errorf("stdout %q, stderr %q", out, errOut)
 			}
 		})
@@ -366,4 +369,184 @@ func assertUnchanged(t *testing.T, path string, want []byte) {
 	if !bytes.Equal(got, want) {
 		t.Errorf("input file %s was modified", path)
 	}
+}
+
+// filledFrom reports whether data is original with <ele> elements added and
+// nothing else changed.
+func filledFrom(data, original []byte) bool {
+	return bytes.Equal(regexp.MustCompile(`<ele>[^<]*</ele>`).ReplaceAll(data, nil), original)
+}
+
+// onlyFile asserts that dir holds exactly the named file: no temporary file
+// was left behind.
+func onlyFile(t *testing.T, dir, name string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 1 || names[0] != name {
+		t.Errorf("directory holds %v, want only %s", names, name)
+	}
+}
+
+func TestElevationInPlace(t *testing.T) {
+	srv := newDEMServer(t, nil)
+	in, original := copyFixture(t, "no_ele.gpx")
+	if err := os.Chmod(in, 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := run("elevation", "-w", "--dem-url", srv.URL, in)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, errOut)
+	}
+	if out != "" {
+		t.Errorf("with -w, stdout must stay empty, got:\n%s", out)
+	}
+	if !strings.Contains(errOut, "updated "+in+" in place") {
+		t.Errorf("stderr lacks the in-place confirmation:\n%s", errOut)
+	}
+	data, err := os.ReadFile(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parseGPX(t, data).HasElevation {
+		t.Errorf("the file has no elevation after -w")
+	}
+	if !filledFrom(data, original) {
+		t.Errorf("the file changed by more than the inserted <ele> elements")
+	}
+	info, err := os.Stat(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, want 0640 kept", info.Mode().Perm())
+	}
+	onlyFile(t, filepath.Dir(in), filepath.Base(in))
+}
+
+func TestElevationInPlaceRejectsOutput(t *testing.T) {
+	srv := newDEMServer(t, nil)
+	in, original := copyFixture(t, "no_ele.gpx")
+	other := filepath.Join(t.TempDir(), "other.gpx")
+
+	code, out, errOut := run("elevation", "-w", "-o", other, "--dem-url", srv.URL, in)
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	if out != "" || !strings.Contains(errOut, "mutually exclusive") {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+	if srv.calls.Load() != 0 {
+		t.Errorf("DEM called %d times, want 0", srv.calls.Load())
+	}
+	if _, err := os.Stat(other); !os.IsNotExist(err) {
+		t.Errorf("-o file must not exist (stat: %v)", err)
+	}
+	assertUnchanged(t, in, original)
+}
+
+func TestElevationInPlaceNothingToFillLeavesFileAlone(t *testing.T) {
+	srv := newDEMServer(t, nil)
+	in, original := copyFixture(t, "sample.gpx")
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(in, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := run("elevation", "-w", "--dem-url", srv.URL, in)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, errOut)
+	}
+	if out != "" || !strings.Contains(errOut, "The file is left unchanged.") {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+	if srv.calls.Load() != 0 {
+		t.Errorf("DEM called %d times, want 0", srv.calls.Load())
+	}
+	assertUnchanged(t, in, original)
+	info, err := os.Stat(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(past) {
+		t.Errorf("mtime = %v, want %v: a file with nothing to fill must not be rewritten", info.ModTime(), past)
+	}
+}
+
+func TestElevationInPlaceDEMFailureLeavesFileAlone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"status":"INVALID_REQUEST","error":"Unknown dataset."}`)
+	}))
+	t.Cleanup(srv.Close)
+	in, original := copyFixture(t, "no_ele.gpx")
+
+	code, out, errOut := run("elevation", "-w", "--dem-url", srv.URL, in)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if out != "" || !strings.Contains(errOut, "nothing was written") {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+	assertUnchanged(t, in, original)
+	onlyFile(t, filepath.Dir(in), filepath.Base(in))
+}
+
+func TestElevationInPlaceThroughSymlink(t *testing.T) {
+	srv := newDEMServer(t, nil)
+	target, original := copyFixture(t, "no_ele.gpx")
+	link := filepath.Join(t.TempDir(), "link.gpx")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, errOut := run("elevation", "-w", "--dem-url", srv.URL, link)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, errOut)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced by a regular file (mode %v)", info.Mode())
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parseGPX(t, data).HasElevation || !filledFrom(data, original) {
+		t.Errorf("the link's target was not filled in place")
+	}
+	onlyFile(t, filepath.Dir(target), filepath.Base(target))
+}
+
+func TestElevationInPlaceUnwritableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	srv := newDEMServer(t, nil)
+	in, original := copyFixture(t, "no_ele.gpx")
+	dir := filepath.Dir(in)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	code, out, errOut := run("elevation", "-w", "--dem-url", srv.URL, in)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 (stderr: %s)", code, errOut)
+	}
+	if out != "" || !strings.Contains(errOut, "the file is unchanged") {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+	assertUnchanged(t, in, original)
+	onlyFile(t, dir, filepath.Base(in))
 }
