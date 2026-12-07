@@ -4,8 +4,7 @@ package stats
 // helpers directly. Compiled only during testing.
 var (
 	HaversineKm          = haversineKm
-	AscendingElevation   = ascendingElevation
-	DescendingElevation  = descendingElevation
+	ElevationChange      = elevationChange
 	EffortKmClimb        = effortKmClimb
 	EffortKmClimbDescent = effortKmClimbDescent
 	EffortSpeedKmh       = effortSpeedKmh

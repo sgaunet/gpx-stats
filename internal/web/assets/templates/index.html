@@ -44,7 +44,7 @@
           <div class="field">
             <label class="label" for="elevation_noise">Elevation noise threshold (m)</label>
             <input class="input" type="number" step="0.1" min="0" id="elevation_noise" name="elevation_noise" value="{{.ElevationNoise}}" inputmode="decimal" aria-describedby="elevation_noise-help">
-            <p class="help" id="elevation_noise-help">Filters GPS elevation jitter out of ascent and descent.</p>
+            <p class="help" id="elevation_noise-help">Rises and drops smaller than this are ignored in ascent and descent.</p>
           </div>
         </div>
       </details>

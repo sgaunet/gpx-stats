@@ -134,8 +134,17 @@ func TestComputeSubThresholdGapStaysMoving(t *testing.T) {
 	}
 }
 
-func TestElevationBaselineResetsAtSegmentBoundary(t *testing.T) {
+// fineElevationConfig pins a 1 m elevation threshold. The segment fixtures
+// climb 10 m per segment, which the calibrated default dead-band would filter
+// away entirely; these tests are about the boundary reset, not the threshold.
+func fineElevationConfig() config.Config {
 	cfg := config.Default()
+	cfg.ElevationNoiseMeters = 1
+	return cfg
+}
+
+func TestElevationBaselineResetsAtSegmentBoundary(t *testing.T) {
+	cfg := fineElevationConfig()
 	got := stats.Compute(twoSegmentTrack(), cfg)
 	flattened := stats.Compute(oneSegmentEquivalent(), cfg)
 
@@ -165,7 +174,7 @@ func TestElevationDescentBaselineResetsAtSegmentBoundary(t *testing.T) {
 			segPoint(1, 6.1004, 90, 630),
 		},
 	}
-	if got := stats.Compute(track, config.Default()).DescendingElevationM; got != 20 {
+	if got := stats.Compute(track, fineElevationConfig()).DescendingElevationM; got != 20 {
 		t.Errorf("DescendingElevationM = %v, want 20 (10 m lost in each segment)", got)
 	}
 }
@@ -182,8 +191,8 @@ func TestElevationBaselineResetSurvivesMissingElevation(t *testing.T) {
 	}
 	// 10 m in segment 0; in segment 1 the 500 m point becomes the new baseline
 	// and 10 m is climbed from it. The 390 m step across the gap is not counted.
-	if got := stats.AscendingElevation(pts, 1.0); got != 20 {
-		t.Errorf("AscendingElevation = %v, want 20", got)
+	if gain, _ := stats.ElevationChange(pts, 1.0); gain != 20 {
+		t.Errorf("gain = %v, want 20", gain)
 	}
 }
 

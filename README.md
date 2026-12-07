@@ -63,8 +63,8 @@ gpx-stats --version                       # build identity: version, commit, dat
 # Tune pause detection (defaults: 0.1 km/h sustained for 2m0s)
 gpx-stats --pause-speed 1.5 --pause-duration 15s path/to/activity.gpx
 
-# Tune how aggressively GPS elevation jitter is filtered (default: 1 m)
-gpx-stats --elevation-noise 3 path/to/activity.gpx
+# Tune the elevation dead-band (default: 18 m); a small value counts every bump
+gpx-stats --elevation-noise 5 path/to/activity.gpx
 ```
 
 Errors are written to stderr with a non-zero exit code (1 runtime, 2 usage).
@@ -147,23 +147,23 @@ both of its rates — here as an excerpt of `gpx-stats testdata/sample.gpx`:
 ```
 Distance & elevation
   Total distance                         0.16  km
-  Ascending elev.                          25  m
+  Ascending elev.                          18  m
   Descending elev.                          0  m
 
 Effort kilometers
-  Effort km (climb)                      0.41
-  Effort km/h (climb)                   12.22  km/h
-  Moving effort km/h (climb)            12.22  km/h
+  Effort km (climb)                      0.34
+  Effort km/h (climb)                   10.12  km/h
+  Moving effort km/h (climb)            10.12  km/h
     100 m ascent = 1 km
-  Effort km (climb + descent)            0.41
-  Effort km/h (climb + descent)         12.22  km/h
-  Moving effort km/h (climb + descent)  12.22  km/h
+  Effort km (climb + descent)            0.34
+  Effort km/h (climb + descent)         10.12  km/h
+  Moving effort km/h (climb + descent)  10.12  km/h
     100 m ascent = 1 km, 300 m descent = 1 km
 ```
 
 That sample has no pause, so its two time bases coincide. On a track with a real
 stop they separate: `testdata/two_segments.gpx` spends 10 of its 10m40s standing
-still, and reads 1.83 km/h elapsed against 29.32 km/h moving.
+still, and reads 0.71 km/h elapsed against 11.32 km/h moving.
 
 ## Segments
 
@@ -186,6 +186,9 @@ device travelled ~7.8 km:
 | Ascending elevation | **20 m** | 210 m |
 | Moving time | **40s** | 10m40s |
 | Effort km (climb) | **0.33** | 10.03 |
+
+(Elevation figures at `--elevation-noise 1`: each segment climbs only 10 m, which the default 18 m
+dead-band filters out entirely.)
 
 Whenever a file holds more than one segment, the count is noted under the distance so the
 difference is never a mystery:
@@ -225,10 +228,14 @@ readable. Only the presentation differs — no figure does.
 
 Notes:
 
-- **Descending elevation (D-)** is reported in its own right, as a positive
-  number. It mirrors the ascent calculation and filters jitter with the same
-  `--elevation-noise` threshold, so an out-and-back route reports comparable
-  gain and loss instead of an inflated descent.
+- **Ascent and descent come from one symmetric dead-band.** A single baseline
+  moves only when elevation leaves ±`--elevation-noise` around it, so small ups
+  and downs are ignored in both directions, and an out-and-back route reports
+  exactly equal gain and loss. **Descending elevation (D-)** is reported in its
+  own right, as a positive number.
+- The **18 m default is calibrated**: on HRP stages with EU-DEM elevations
+  (`testdata/hrp_j0*.gpx`), ascent and descent land within ±5 % of what
+  iPhiGéNie reports for the same routes. Lower it to count smaller bumps.
 - Effort needs only distance and elevation, so it is reported for tracks that
   carry **no timestamps** — where every time-based statistic is unavailable.
 - A track with **no elevation data** shows `unavailable (no elevation data)` in
@@ -314,7 +321,7 @@ page still renders.
 | `--version` | off | stats | print version, commit, build date and Go toolchain, then exit (see [Version](#version)) |
 | `--pause-speed` | 0.1 | both | stationary speed threshold (km/h); a segment at or below it counts as stopped |
 | `--pause-duration` | 2m0s | both | minimum pause duration |
-| `--elevation-noise` | 1.0 | both | elevation jitter threshold (m) filtered out of ascent and descent |
+| `--elevation-noise` | 18.0 | both | elevation dead-band (m): rises and drops smaller than this are ignored in ascent and descent |
 | `--max-points` | 500000 | both | maximum track points accepted |
 | `--addr` | `:8080` | serve | listen address |
 | `--max-upload` | 26214400 (25 MB) | serve | maximum upload size (bytes) |

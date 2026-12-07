@@ -88,7 +88,8 @@ func TestComputeNoTimes(t *testing.T) {
 		HasElevation: true, HasTimes: false,
 		Points: []gpx.TrackPoint{
 			{Lat: 45, Lon: 6.0000, Ele: 100, HasEle: true},
-			{Lat: 45, Lon: 6.0010, Ele: 110, HasEle: true},
+			// 30 m: clear of the default elevation dead-band.
+			{Lat: 45, Lon: 6.0010, Ele: 130, HasEle: true},
 		},
 	}
 	res := stats.Compute(track, config.Default())

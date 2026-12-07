@@ -18,8 +18,8 @@ func TestDefaultIsValid(t *testing.T) {
 	if d.MinPauseDuration != 120*time.Second {
 		t.Errorf("default min pause = %s, want 2m0s", d.MinPauseDuration)
 	}
-	if d.ElevationNoiseMeters != 1.0 {
-		t.Errorf("default elevation noise = %g, want 1.0", d.ElevationNoiseMeters)
+	if d.ElevationNoiseMeters != 18.0 {
+		t.Errorf("default elevation noise = %g, want 18.0", d.ElevationNoiseMeters)
 	}
 	if d.MaxUploadBytes != 25<<20 {
 		t.Errorf("default max upload = %d, want %d", d.MaxUploadBytes, 25<<20)
